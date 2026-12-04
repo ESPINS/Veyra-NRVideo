@@ -113,7 +113,10 @@ bool LmxxfNrBackend::admits(uint32_t w, uint32_t h) const {
     return ready() && w && h && w <= 2560 && h <= caps_.max_input_height && uint64_t(w)*h <= uint64_t(caps_.max_input_width)*caps_.max_input_height;
 }
 bool LmxxfNrBackend::recordInputs(ID3D12GraphicsCommandList* list, ID3D12Resource* color, uint64_t frame, bool reset, float intensity) {
-    if (!ready() || job_.handle || !list || !color) { error_ = "invalid/unretired lmxxf input job"; return false; }
+    if (!ready() || job_.handle || !list || !color) {
+        error_ = std::format("invalid/unretired lmxxf input job ready={} pendingJob={} list={} color={}", ready(), job_.handle != nullptr, list != nullptr, color != nullptr);
+        log::error("amd-nr", error_); return false;
+    }
     const auto desc = color->GetDesc();
     if (!admits(uint32_t(desc.Width), desc.Height) || desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) { error_ = "lmxxf NR needs linear RGBA16F, height <=1080 and <=1920x1080 pixels (width <=2560)"; log::error("amd-nr", error_); return false; }
     if (reset && !result(api_.ResetHistory(context_), "ResetHistory")) return false;
@@ -122,20 +125,32 @@ bool LmxxfNrBackend::recordInputs(ID3D12GraphicsCommandList* list, ID3D12Resourc
     info.color = color; info.color_width = uint32_t(desc.Width); info.color_height = desc.Height;
     info.color_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     // Veyra applies residual/protection/temporal controls after the full network output.
-    if(!std::isfinite(intensity)) { error_ = "invalid model intensity"; return false; }
+    if(!std::isfinite(intensity)) { error_ = std::format("invalid model intensity {}", intensity); log::error("amd-nr", error_); return false; }
     info.flags = LMXXF_NR_FRAME_FLAG_STRENGTH; info.transfer_strength = std::clamp(intensity,0.f,1.f); info.color_strength = info.model_scale = 1;
     info.pre_exposure = info.exposure_scale = 1;
     job_ = {}; job_.struct_size = sizeof(job_);
     int32_t prepared=api_.PrepareFrame(context_,&info,&job_);
     if(prepared==LMXXF_NR_INVALID_ARGUMENT){info.struct_size=LMXXF_NR_FRAME_INFO_V1_SIZE;prepared=api_.PrepareFrame(context_,&info,&job_);}
-    if (!result(prepared, "PrepareFrame") || !job_.handle || !job_.private_output) return false;
+    if (!result(prepared, "PrepareFrame")) return false;
+    if (!job_.handle || !job_.private_output) {
+        error_ = std::format("PrepareFrame returned OK without job={} output={}", job_.handle != nullptr, job_.private_output != nullptr);
+        log::error("amd-nr", error_); return false;
+    }
     auto* output = static_cast<ID3D12Resource*>(job_.private_output);
     const auto out = output->GetDesc();
-    if (out.Format != desc.Format || out.Width != desc.Width || out.Height != desc.Height) { error_ = "lmxxf output format/extent differs from the linear input"; return false; }
+    if (out.Format != desc.Format || out.Width != desc.Width || out.Height != desc.Height) {
+        error_ = std::format("lmxxf output format/extent differs from the linear input output={}:{}x{} input={}:{}x{}",
+            unsigned(out.Format), out.Width, out.Height, unsigned(desc.Format), desc.Width, desc.Height);
+        log::error("amd-nr", error_); return false;
+    }
     return result(api_.RecordInputs(context_, job_.handle, list), "RecordInputs");
 }
 bool LmxxfNrBackend::enqueue() {
-    if (!job_.handle || enqueued_ || !result(api_.EnqueueHip(context_, job_.handle, queue_), "EnqueueHip")) return false;
+    if (!job_.handle || enqueued_) {
+        error_ = std::format("EnqueueHip out of order job={} alreadyEnqueued={}", job_.handle != nullptr, enqueued_);
+        log::error("amd-nr", error_); return false;
+    }
+    if (!result(api_.EnqueueHip(context_, job_.handle, queue_), "EnqueueHip")) return false;
     enqueued_ = true;
     if(!diagnosticsLogged_&&api_.GetStatus){
         char status[4096]{};
@@ -146,7 +161,11 @@ bool LmxxfNrBackend::enqueue() {
     return true;
 }
 bool LmxxfNrBackend::recordOutputs(ID3D12GraphicsCommandList* list, ID3D12Resource* destination) {
-    if (!job_.handle || !enqueued_ || !list || !destination || !result(api_.RecordOutputs(context_, job_.handle, list), "RecordOutputs")) return false;
+    if (!job_.handle || !enqueued_ || !list || !destination) {
+        error_ = std::format("RecordOutputs out of order job={} enqueued={} list={} destination={}", job_.handle != nullptr, enqueued_, list != nullptr, destination != nullptr);
+        log::error("amd-nr", error_); return false;
+    }
+    if (!result(api_.RecordOutputs(context_, job_.handle, list), "RecordOutputs")) return false;
     // The ABI leaves private_output shader-readable. Copy into Veyra's stable
     // linear layer output; the graph already transitioned destination to COPY_DEST.
     auto* source = static_cast<ID3D12Resource*>(job_.private_output);

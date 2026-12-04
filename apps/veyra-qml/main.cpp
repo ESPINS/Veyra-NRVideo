@@ -75,6 +75,7 @@
 #include "veyra/ui/UiLanguage.h"
 #include "veyra/ui/UpdateChecker.h"
 #include "veyra/base/PortableLayout.h"
+#include "veyra/SourceIdentity.h" // generated per build: VEYRA_SOURCE_COMMIT
 #include "ProfileInstance.h"
 
 using namespace veyra;
@@ -925,7 +926,20 @@ static int runApplication(int argc, char** argv, QString& restartProgram, QStrin
     app.installNativeEventFilter(&noKeyMenu);
     app.setApplicationName(QStringLiteral("Veyra"));
     app.setOrganizationName(QStringLiteral("Veyra"));
-    veyra::log::info("app", "Veyra QML session started");
+    {
+        // Which build wrote this log: a locally built EXE staged into an official
+        // package otherwise looks identical to the release in every later line.
+        wchar_t exePath[MAX_PATH]{};
+        const DWORD exeLength = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+#ifdef NDEBUG
+        constexpr const char* buildType = "release";
+#else
+        constexpr const char* buildType = "debug";
+#endif
+        veyra::log::info("app", std::format("Veyra QML session started version={} source={} build={} exe={}",
+            VEYRA_STARTUP_VERSION, VEYRA_SOURCE_COMMIT, buildType,
+            exeLength > 0 && exeLength < MAX_PATH ? veyra::runtime::pathUtf8(std::filesystem::path(exePath)) : std::string("<unknown>")));
+    }
     logStartupStage(startupOrigin, "qapplication-ready");
 
     engine::EngineController controller;

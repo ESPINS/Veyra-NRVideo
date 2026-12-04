@@ -161,8 +161,14 @@ bool FsrSrBackend::initialize(ID3D12Device* device, uint32_t maxRenderWidth, uin
         const auto listResult = countResult == FFX_API_RETURN_OK
             ? p.functions.Query(nullptr, &versions.header) : countResult;
         const bool listed = listResult == FFX_API_RETURN_OK && capacity > 0;
-        log::info("fsr-sr", std::format("provider inventory query={} count={} firstAdvertised={}",
-            returnName(listResult), listed ? capacity : 0, listed && names[0] ? names[0] : "none"));
+        // Every advertised provider, as the FG presenter logs them: on RX 9000 the
+        // driver may add an ML upscaler beside the packaged DLL, and which ones exist
+        // decides whether the versioned request below can be honoured.
+        std::string advertised;
+        for (uint64_t i = 0; listed && i < std::min<uint64_t>(capacity, 8); ++i)
+            advertised += std::format("{}{}(0x{:X})", advertised.empty() ? "" : ",", names[i] ? names[i] : "?", ids[i]);
+        log::info("fsr-sr", std::format("provider inventory query={} count={} advertised=[{}] requested=0x{:X}",
+            returnName(listResult), listed ? capacity : 0, advertised.empty() ? "none" : advertised, uint64_t(FFX_UPSCALER_VERSION)));
     }
 
     ffxCreateBackendDX12Desc backendDesc{};

@@ -754,7 +754,13 @@ PlayerSnapshot EngineController::snapshot()const{
     copy.fps=flow.sourceCompletedFps;copy.submissionFps=flow.presentSubmitFps;copy.submissionLow1Fps=flow.presentLow1Fps;
     return copy;
 }
-void EngineController::status(const std::wstring& s,bool failed){std::lock_guard lock(mutex_);snapshot_.status=s;snapshot_.failed=failed;if(failed)snapshot_.transport=TransportState::Failed;}
+void EngineController::status(const std::wstring& s,bool failed){
+    bool newFailure=false;
+    {std::lock_guard lock(mutex_);newFailure=failed&&(!snapshot_.failed||snapshot_.status!=s);snapshot_.status=s;snapshot_.failed=failed;if(failed)snapshot_.transport=TransportState::Failed;}
+    // The UI shows this text and says "see the log"; without this line the log held
+    // no trace of the stop whenever the failing stage returned false silently.
+    if(newFailure)veyra::log::error("engine-status",std::format("playback failed status=\"{}\"",runtime::pathUtf8(std::filesystem::path(s))));
+}
 namespace {
 constexpr std::array gpuTraceStageNames{
     "Color","Sr","Flow","Nr","Residual","Fg1","Fg2","Fg3","Fg4","Fg5","Fg6","Fg7",

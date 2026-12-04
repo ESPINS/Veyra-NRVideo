@@ -1734,6 +1734,17 @@ if(VEYRA_BUILD_QML_UI AND Qt6_FOUND)
   add_executable(veyra_qml_ui WIN32 apps/veyra-qml/main.cpp apps/veyra-qml/ProfileInstance.cpp
     src/ui/QmlDataDirectory.cpp src/ui/QmlDiskCache.cpp)
   add_dependencies(veyra_qml_ui veyra_virtualcam_components)
+  # Startup log identity: version plus the source commit of this build, so a log
+  # tells an official package from a locally built EXE placed in it.
+  set(veyra_source_identity_header "${CMAKE_CURRENT_BINARY_DIR}/generated/veyra/SourceIdentity.h")
+  add_custom_target(veyra_source_identity
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${veyra_source_identity_header}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VeyraSourceIdentity.cmake"
+    BYPRODUCTS "${veyra_source_identity_header}"
+    VERBATIM)
+  add_dependencies(veyra_qml_ui veyra_source_identity)
+  target_include_directories(veyra_qml_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  target_compile_definitions(veyra_qml_ui PRIVATE VEYRA_STARTUP_VERSION="${VEYRA_DISPLAY_VERSION}")
   # The diagnostics dialog runs it from the program folder.
   add_dependencies(veyra_qml_ui veyra_frame_analyzer)
   if(VEYRA_UPDATE_PUBLIC_KEY)
